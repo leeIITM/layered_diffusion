@@ -1,7 +1,5 @@
 # layered_diffusion
-Great—here’s a **clear, professional, but simple** description you can put in your GitHub repo README for your project:
 
----
 
 ## 📌 Project Title
 
@@ -58,6 +56,7 @@ The goal is to enable interpretable, staged, and controllable image synthesis wi
 
 ## 💻 Hardware Requirements
 
-* Recommended GPU with ≥6 GB VRAM
-* Tested on RTX 3050, Google Colab T4, Kaggle P100
+* Recommended GPU with ≥12 GB VRAM
+
+* Tested on 2 T4 GPUs
 
