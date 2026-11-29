@@ -1,192 +1,42 @@
-# 🎨 Layered Image Generation with Lightweight Diffusion Pipelines
+# Layered Diffusion
 
-> A compositional diffusion pipeline for structured, editable, and interpretable image generation using Stable Diffusion, ControlNet, and inpainting — built by [Kutraleeswaran Nattamai Harikrishnan](mailto:ae23b102@smail.iitm.ac.in), IIT Madras.
+A notebook prototype for composing images in background, midground, and foreground stages using pretrained Stable Diffusion, Canny-conditioned ControlNet, and inpainting.
 
----
+![Saved inference-time comparison from the notebook resolution experiment](assets/readme/resolution-inference-time.png)
 
-## 📌 Overview
+## How it works
 
-Standard Stable Diffusion synthesizes entire images in one shot — making it difficult to edit individual scene components without regenerating from scratch. This project introduces a **three-stage compositional pipeline** that decomposes generation into:
+The background starts from text or an edge-conditioned image. Midground and foreground stages can pass the image through, apply edge conditioning, or use inpainting with a fixed rectangular mask. Each stage receives the previous output. The notebook also exposes stage controls through a Gradio prototype.
 
-| Layer | Method | Role |
-|---|---|---|
-| 🌄 Background | Text-to-Image (SD v1.5) | Global scene context — lighting, landscape, mood |
-| 🏠 Midground | ControlNet (Canny / Inpainting) | Structural elements — buildings, bridges, paths |
-| 🧍 Foreground | Masked Inpainting / Edge Control | Salient objects — characters, animals, vehicles |
-
-Each layer is independently conditioned, saved as an intermediate output, and blended compositionally — giving you **precise, layer-wise control** without starting over.
-
----
-
-## 🗂️ Pipeline Architecture
-
-```
-Prompt + Image Reference
-        │
-        ▼
-┌──────────────────────┐
-│   Background Layer   │  ← Text2Image (SD v1.5, cuda:0)
-│  "misty forest..."   │
-└──────────┬───────────┘
-           │ Generated BG image
-           ▼
-┌──────────────────────┐
-│   Midground Layer    │  ← ControlNet Canny / Inpainting (cuda:1)
-│  "wooden bridge..."  │
-└──────────┬───────────┘
-           │ Generated MG image
-           ▼
-┌──────────────────────┐
-│   Foreground Layer   │  ← Masked Inpainting / Edge (cuda:1)
-│  "person in cloak..."│
-└──────────┬───────────┘
-           │
-           ▼
-     Final Composite
+```mermaid
+flowchart LR
+  A["Prompt or reference image"] --> B["Background"]
+  B --> C["Midground"]
+  C --> D["Foreground"]
+  D --> E["Composite image"]
 ```
 
----
+## Saved ablation
 
-## ⚙️ Compute Setup
+The saved layer-removal cell reports these CLIP model scores for its test prompt. These are prompt-specific scores, with higher values indicating greater similarity under the scoring model.
 
-All experiments run on **Kaggle Notebooks** with dual NVIDIA T4 GPUs.
+| Variant | CLIP score |
+|---|---:|
+| Full pipeline | 28.05 |
+| Omit background | 27.01 |
+| Omit midground | 30.54 |
+| Omit foreground | 29.35 |
 
-| Component | Model | Device |
-|---|---|---|
-| Text-to-Image | `runwayml/stable-diffusion-v1-5` | `cuda:0` |
-| Inpainting | `runwayml/stable-diffusion-inpainting` | `cuda:1` |
-| ControlNet | `lllyasviel/sd-controlnet-canny` | `cuda:1` |
+The ablation notebook also explores layer order, Canny thresholds, resolution, and sampling settings. The results depend on prompt, initialization, and model configuration. They do not establish a general improvement over single-pass generation.
 
-Precision: `torch.float16` across all models.
+## Files and usage
 
----
+- [Composition notebook](compositional-pipeline.ipynb) — pretrained pipelines, stage functions, and Gradio interface.
+- [Ablation notebook](ablation-study-final.ipynb) — saved experiments and diagnostic plots.
+- [Project report](project_diffusion.pdf)
 
-## 🔬 Ablation Studies
+Use a GPU-backed Jupyter runtime with PyTorch, Diffusers, Transformers, Accelerate, safetensors, controlnet_aux, Pillow, and NumPy. Gradio supports the UI, and the analysis cells use plotting and image-processing libraries. Access to pretrained checkpoints is required. The saved notebook records an undefined variable when a midground or foreground Canny stage receives no image. Use an image input for that mode. A fresh execution and current checkpoint availability remain unverified.
 
-### 4.1 Canny Edge Thresholding
+## Credits and references
 
-Tested thresholds `(30,80)`, `(50,150)`, `(100,200)` with and without Gaussian blur preprocessing.
-
-| Config | Effect |
-|---|---|
-| Low threshold `(30,80)` | Finer edges, more noise |
-| High threshold `(100,200)` | Smoother, but oversimplified |
-| Gaussian blur + Canny | Best edge continuity, reduced noise ✅ |
-
----
-
-### 4.2 ControlNet Conditioning Scale
-
-Swept `controlnet_conditioning_scale` from **0.3 → 1.2**.
-
-| Scale | Behavior |
-|---|---|
-| 0.3 | Creative, weak edge adherence |
-| **0.6–0.9** | Best balance of fidelity and realism ✅ |
-| 1.2 | Rigid edge alignment, unnatural look |
-
----
-
-### 4.3 Resolution Study
-
-Generated at `256×256`, `384×384`, `512×512`.
-
-| Resolution | Inference Time | GPU Memory | Quality |
-|---|---|---|---|
-| 256×256 | Fastest | Lowest | Low sharpness |
-| **384×384** | Moderate | Moderate | Best tradeoff ✅ |
-| 512×512 | Slowest | Highest | Highest detail |
-
----
-
-### 4.4 Layer Removal Ablation
-
-Prompt: *"A person standing in front of a house with trees in the background"*
-
-| Variant | CLIP Score | Interpretation |
-|---|---|---|
-| Full Pipeline | 22.13 | Strong overall alignment |
-| No Background | 15.25 | 🔴 Background critical for semantic grounding |
-| No Midground | 24.99 | Midground less CLIP-critical in this context |
-| No Foreground | 25.39 | Foreground may introduce misalignment in full pipeline |
-
-> **Key finding:** Background prompts anchor the semantic meaning of the whole scene. Removing them causes the biggest CLIP score drop.
-
----
-
-### 4.5 Layer Order Perturbation
-
-Tested permutations: `BG→MG→FG`, `MG→BG→FG`, `FG→MG→BG`
-
-| Order | CLIP Score | Notes |
-|---|---|---|
-| **BG → MG → FG** | **27.06** | Canonical order — best semantic flow ✅ |
-| MG → BG → FG | 15.16 | Spatial grounding lost |
-| FG → MG → BG | 17.08 | Background treated as filler |
-
-> **Token attribution insight:** Canonical order produces balanced attribution across tokens like *scenic*, *mountain*, *person*. Non-canonical orders over-emphasize one layer's tokens, weakening scene coherence.
-
----
-
-### 4.6 Inference Steps × CFG Scale Grid
-
-Prompt: *"A scenic mountain landscape with a wooden house and a person"* at 512×512.
-
-| Steps | CFG | Time (s) | Memory (GB) | Sharpness ↑ |
-|---|---|---|---|---|
-| 15 | 5 | 4.46 | 3.41 | 2038.23 |
-| 15 | 7.5 | 4.64 | 3.41 | 2122.87 |
-| 15 | 10 | 4.79 | 3.41 | 2202.87 |
-| 30 | 5 | 8.77 | 3.41 | 1627.85 |
-| 30 | 7.5 | 8.27 | 3.41 | 3577.58 |
-| 30 | 10 | 7.89 | 3.41 | 4032.12 |
-| **50** | **5** | **12.47** | **3.41** | **4550.24** ✅ |
-| 50 | 7.5 | 12.27 | 3.41 | 2579.19 |
-| 50 | 10 | 12.41 | 3.41 | 1710.30 |
-
-> Peak GPU memory stayed constant at 3.41 GB across all configs — bottleneck is model architecture, not sampling depth. Sharpness peaks at (50 steps, CFG=5); higher CFG at deeper steps introduces oversaturation.
-
----
-
-## 📊 Key Findings Summary
-
-- ✅ **Canonical layer order (BG → MG → FG)** is critical — matches human scene perception and produces highest CLIP alignment
-- ✅ **Background prompts** are the most semantically important layer for grounding
-- ✅ **ControlNet scale 0.6–0.9** balances realism and structural fidelity
-- ✅ **Gaussian blur before Canny** improves edge quality
-- ✅ **384×384** is the sweet spot for quality vs. compute
-- ✅ **50 steps, CFG=5** maximizes sharpness
-
----
-
-## 🚀 Future Work
-
-- **Layer-specific LoRA adapters** — targeted style/domain control per layer without full retraining
-- **Adapter ablation** — quantify semantic drift and prompt-layer fidelity with/without adapters
-- **Domain-specific conditioning** — architectural, medical, cultural motifs
-- **Interactive Gradio UI** — swap adapters, edit layers, modify prompts in real time
-- **Compositional video generation** — temporal consistency modules for frame-wise adapter control
-
----
-
-## 📚 References
-
-1. Ho et al. — [DDPM (NeurIPS 2020)](https://arxiv.org/abs/2006.11239)
-2. Song et al. — [DDIM (ICLR 2021)](https://arxiv.org/abs/2010.02502)
-3. Rombach et al. — [Latent Diffusion / Stable Diffusion (CVPR 2022)](https://arxiv.org/abs/2112.10752)
-4. Zhang & Agrawala — [ControlNet (2023)](https://arxiv.org/abs/2302.05543)
-5. Chefer et al. — [Transformer Interpretability (CVPR 2021)](https://arxiv.org/abs/2012.09838)
-6. Jain & Wallace — [Attention is not Explanation (NAACL 2019)](https://arxiv.org/abs/1902.10186)
-7. Li et al. — [Compositional Scene Generation (CVPR 2023)](https://arxiv.org/abs/2304.06678)
-
----
-
-## 👤 Author
-
-**Kutraleeswaran Nattamai Harikrishnan**  
-Department of Aerospace Engineering, IIT Madras  
-`ae23b102@smail.iitm.ac.in`
-
----
-
-*This project was submitted as part of coursework at IIT Madras.*
+Kutraleeswaran Nattamai Harikrishnan, IIT Madras. The project uses pretrained models and refers to [DDPM](https://arxiv.org/abs/2006.11239), [DDIM](https://arxiv.org/abs/2010.02502), [latent diffusion](https://arxiv.org/abs/2112.10752), [ControlNet](https://arxiv.org/abs/2302.05543), [Transformer interpretability](https://arxiv.org/abs/2012.09838), and [Attention is not Explanation](https://arxiv.org/abs/1902.10186).
